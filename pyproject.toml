@@ -1,0 +1,45 @@
+[project]
+name = "careerpathdiscoverytool"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11.13"
+dependencies = [
+    "alembic>=1.13.0",
+    "anthropic>=0.8.1",
+    "beautifulsoup4>=4.12.2",
+    "black>=23.12.1",
+    "click>=8.1.0",
+    "fake-useragent>=1.4.0",
+    "html5lib>=1.1",
+    "httpx>=0.26.0",
+    "lxml>=5.0.0",
+    "mypy>=1.8.0",
+    "numpy>=1.26.2",
+    "openai>=1.6.1",
+    "pandas>=2.1.4",
+    "playwright>=1.40.0",
+    "psycopg2-binary>=2.9.9",
+    "pydantic>=2.5.3",
+    "pydantic-settings>=2.1.0",
+    "pytest>=7.4.4",
+    "pytest-asyncio>=0.23.3",
+    "pytest-cov>=4.1.0",
+    "python-dotenv>=1.0.0",
+    "python-slugify>=8.0.1",
+    "pyyaml>=6.0.1",
+    "rapidfuzz>=3.6.1",
+    "regex>=2023.12.25",
+    "requests>=2.31.0",
+    "rich>=13.7.0",
+    "ruff>=0.1.9",
+    "selenium>=4.16.0",
+    "sqlalchemy>=2.0.23",
+    "structlog>=23.3.0",
+    "tenacity>=8.2.3",
+    "tqdm>=4.66.1",
+    "types-beautifulsoup4>=4.12.0",
+    "types-requests>=2.31.0",
+    "unidecode>=1.3.7",
+    "uuid>=1.30",
+]

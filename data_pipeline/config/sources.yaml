@@ -1,0 +1,241 @@
+# Career Discovery Pipeline - Data Sources Configuration
+# This file defines all data sources for scraping
+
+sources:
+  # =========================================================================
+  # STUDY PROGRAMS
+  # =========================================================================
+  hochschulkompass:
+    enabled: true
+    priority: 1  # Lower = higher priority
+    type: study_programs
+    description: "Official German university study program database"
+    
+    base_url: https://www.hochschulkompass.de
+    search_url: https://www.hochschulkompass.de/studium/studiengangsuche/erweiterte-studiengangsuche.html
+    
+    scraper_class: HochschulkompassScraper
+    
+    # Rate limiting
+    rate_limit_seconds: 2
+    timeout_seconds: 30
+    retry_attempts: 3
+    
+    # Limits (null = no limit)
+    max_items: null
+    max_pages: null
+    
+    # Output categorization
+    default_category_type: study_program_type
+    
+    # Extraction settings
+    items_per_page: 20
+    
+  # =========================================================================
+  # OCCUPATIONS / APPRENTICESHIPS
+  # =========================================================================
+  berufenet:
+    enabled: true
+    priority: 1
+    type: occupations
+    description: "Official German occupation database from Arbeitsagentur"
+    
+    base_url: https://berufenet.arbeitsagentur.de
+    
+    scraper_class: BerufenetScraper
+    
+    rate_limit_seconds: 1
+    timeout_seconds: 30
+    retry_attempts: 3
+    
+    max_items: null
+    
+    default_category_type: occupation
+    
+    # Include both occupations and apprenticeship types
+    include_ausbildung: true
+    include_berufe: true
+    
+  ausbildung_de:
+    enabled: false  # Optional - BERUFENET covers this
+    priority: 2
+    type: apprenticeships
+    description: "Commercial apprenticeship portal"
+    
+    base_url: https://www.ausbildung.de
+    
+    scraper_class: AusbildungDeScraper
+    
+    rate_limit_seconds: 2
+    timeout_seconds: 30
+    
+    default_category_type: apprenticeship_type
+    
+  # =========================================================================
+  # JOB LISTINGS (for title extraction, not individual listings)
+  # =========================================================================
+  indeed:
+    enabled: true
+    priority: 2
+    type: jobs
+    description: "Job board - extract title patterns and frequencies"
+    
+    base_url: https://de.indeed.com
+    
+    scraper_class: IndeedScraper
+    
+    # More conservative rate limiting for commercial sites
+    rate_limit_seconds: 5
+    timeout_seconds: 30
+    retry_attempts: 2
+    
+    # Limit to prevent over-scraping
+    max_items: 10000
+    max_pages_per_query: 50
+    
+    default_category_type: occupation
+    
+    # Search queries for career starters
+    search_queries:
+      # Entry-level terms
+      - "Berufseinsteiger"
+      - "Junior"
+      - "Trainee"
+      - "Werkstudent"
+      - "Praktikum"
+      
+      # Common fields
+      - "Software Developer"
+      - "Software Entwickler"
+      - "Data Analyst"
+      - "Marketing Manager"
+      - "Ingenieur"
+      - "Kaufmann"
+      - "Pflege"
+      - "Buchhalter"
+      - "Designer"
+      - "Projektmanager"
+      
+    # Filter settings
+    location: "Deutschland"
+    sort_by: "date"
+    
+  stepstone:
+    enabled: false  # Secondary source, enable if needed
+    priority: 3
+    type: jobs
+    description: "Alternative job board"
+    
+    base_url: https://www.stepstone.de
+    
+    scraper_class: StepstoneScraper
+    
+    rate_limit_seconds: 5
+    timeout_seconds: 30
+    
+    max_items: 5000
+    
+  linkedin:
+    enabled: true
+    priority: 2
+    type: jobs
+    description: "LinkedIn job postings and apprenticeships"
+    
+    base_url: https://www.linkedin.com
+    
+    scraper_class: LinkedinScraper
+    
+    rate_limit_seconds: 5
+    timeout_seconds: 30
+    retry_attempts: 2
+    
+    max_items: 5000
+    
+    default_category_type: occupation
+    
+    search_queries:
+      - "Ausbildung"
+      - "Apprenticeship"
+      - "Werkstudent"
+      - "Praktikum"
+      - "Junior"
+      - "Trainee"
+
+  # =========================================================================
+  # EVENTS
+  # =========================================================================
+  stuzubi:
+    enabled: true
+    priority: 3
+    type: events
+    description: "Career fairs for students"
+    
+    base_url: https://www.stuzubi.de
+    events_url: https://www.stuzubi.de/messen/
+    
+    scraper_class: EventScraper
+    
+    rate_limit_seconds: 2
+    timeout_seconds: 30
+    
+    default_category_type: event
+    
+  karrieretag:
+    enabled: true
+    priority: 3
+    type: events
+    description: "Career day events"
+    
+    base_url: https://www.karrieretag.org
+    events_url: https://www.karrieretag.org/karrieretage/
+    
+    scraper_class: EventScraper
+    
+    rate_limit_seconds: 2
+    timeout_seconds: 30
+    
+    default_category_type: event
+
+# =============================================================================
+# O*NET REFERENCE DATA
+# =============================================================================
+onet:
+  # Data directory containing downloaded O*NET files
+  data_directory: data/onet
+  
+  # O*NET version (for tracking)
+  version: "28.1"
+  
+  # Required files (download from onetcenter.org)
+  required_files:
+    - "Occupation Data.txt"
+    - "Interests.txt"
+    - "Alternate Titles.txt"
+    
+  # Optional files (for enhanced matching)
+  optional_files:
+    - "Tasks.txt"
+    - "Technology Skills.txt"
+    - "Knowledge.txt"
+    - "Skills.txt"
+
+# =============================================================================
+# GLOBAL SCRAPING SETTINGS
+# =============================================================================
+scraping:
+  # Default user agent
+  user_agent: "CareerDiscovery/1.0 (Educational Research)"
+  
+  # Accept language header
+  accept_language: "de-DE,de;q=0.9,en;q=0.8"
+  
+  # Connection pooling
+  max_connections: 10
+  
+  # Retry settings
+  default_retries: 3
+  retry_backoff_factor: 2
+  
+  # Error handling
+  max_consecutive_errors: 10
+  abort_on_error_rate: 0.20  # Abort if >20% requests fail
