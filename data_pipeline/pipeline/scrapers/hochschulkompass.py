@@ -138,34 +138,33 @@ class HochschulkompassScraper(BaseScraper):
         """
         Fetch and parse one page of search results.
 
+        Page 1 uses the base search URL; subsequent pages use the /pn/{n}/ path segment.
+
         Args:
-            page: Page number to fetch
+            page: Page number to fetch (1-indexed)
             search_url: Search endpoint URL
             base_url: Base URL for constructing absolute URLs
 
         Yields:
             ScrapedItem: Parsed study program items
         """
-        # Construct search parameters
-        # NOTE: These selectors are placeholders and may need adjustment
-        # based on actual site structure
-        params = {
-            'tx_szhrksearch_pi1[page]': page - 1,  # 0-indexed
-            'tx_szhrksearch_pi1[search]': '1',
-            'tx_szhrksearch_pi1[studtyp]': '3',  # All study types
-        }
+        if page == 1:
+            url = (
+                f"{base_url}/studium/studiengangsuche/erweiterte-studiengangsuche"
+                f"/search/1/studtyp/1.html?tx_szhrksearch_pi1%5Bpage%5D=1"
+            )
+        else:
+            url = (
+                f"{base_url}/studium/studiengangsuche/erweiterte-studiengangsuche"
+                f"/search/1/studtyp/1/pn/{page - 1}.html?tx_szhrksearch_pi1%5Bpage%5D=1"
+            )
 
         try:
-            response = self._fetch(search_url, params=params)
+            response = self._fetch(url)
             soup = BeautifulSoup(response.text, 'html.parser')
 
-            # Find all study program listings
-            # NOTE: CSS selectors may need adjustment based on actual HTML structure
-            results = soup.select('.search-result-item, .studiengang-item, .result-item')
-
-            if not results:
-                # Try alternative selectors
-                results = soup.select('tr[class*="result"], div[class*="studiengang"]')
+            # Each result is a <section class="result-box">
+            results = soup.select('section.result-box')
 
             for result in results:
                 try:
@@ -188,87 +187,91 @@ class HochschulkompassScraper(BaseScraper):
 
     def _parse_result(self, result: Any, base_url: str) -> Optional[ScrapedItem]:
         """
-        Parse a single search result element.
+        Parse a single <section class="result-box"> element.
+
+        Real HTML structure (verified from live site):
+          <section class="result-box">
+            <h2>Program Title</h2>
+            <ul class="info list-inline">
+              <li><span class="title">Hochschule</span><span class="status">University Name</span></li>
+              <li><span class="title">Studienort</span><span class="status">City</span></li>
+              <li><span class="title">Abschluss</span><span class="status">Bachelor of Science</span></li>
+              <li><span class="title">Studientyp</span><span class="status">grundständig</span></li>
+              <li><span class="title">Studienform</span><span class="status">Vollzeitstudium</span></li>
+            </ul>
+            <a class="btn-info btn" href="/studium/...">Mehr Erfahren</a>
+          </section>
 
         Args:
-            result: BeautifulSoup element containing program data
+            result: BeautifulSoup <section class="result-box"> element
             base_url: Base URL for constructing absolute URLs
 
         Returns:
             ScrapedItem if parsing successful, None otherwise
         """
         try:
-            # Extract program title
-            # Try multiple selectors
-            title_elem = (
-                result.select_one('.studiengang-titel, .title, h3, h4, a[class*="titel"]') or
-                result.select_one('td:first-child a, .name a')
-            )
-
+            # Program title
+            title_elem = result.find('h2')
             if not title_elem:
                 return None
-
             raw_title = title_elem.get_text(strip=True)
+            if not raw_title:
+                return None
 
-            # Extract URL
-            url_elem = result.select_one('a[href]')
-            program_url = url_elem.get('href', '') if url_elem else ''
-            if program_url and not program_url.startswith('http'):
-                program_url = base_url + program_url
+            # Extract all labeled fields from the info list
+            fields: Dict[str, str] = {}
+            for li in result.select('ul.info li'):
+                label = li.find('span', class_='title')
+                value = li.find('span', class_='status')
+                if label and value:
+                    fields[label.get_text(strip=True)] = value.get_text(strip=True)
 
-            # Extract university name
-            university_elem = (
-                result.select_one('.hochschule, .university, .institution') or
-                result.select_one('td:nth-child(2), .location')
-            )
-            university = university_elem.get_text(strip=True) if university_elem else None
+            university = fields.get('Hochschule')
+            location = fields.get('Studienort')
+            degree_type = fields.get('Abschluss') or self._extract_degree_type(raw_title)
+            study_type = fields.get('Studientyp')   # grundständig / weiterführend
+            study_form = fields.get('Studienform')  # Vollzeit / Teilzeit / dual / berufsbegleitend
 
-            # Extract location/city
-            location_elem = (
-                result.select_one('.ort, .city, .location') or
-                result.select_one('td:nth-child(3)')
-            )
-            location = location_elem.get_text(strip=True) if location_elem else None
+            # Detail page URL
+            link_elem = result.select_one('a.btn-info')
+            program_url = ''
+            if link_elem and link_elem.get('href'):
+                href = link_elem['href']
+                program_url = href if href.startswith('http') else base_url + href
 
-            # Extract degree type from title if present
-            degree_type = self._extract_degree_type(raw_title)
-
-            # Extract subject area/field
-            subject_elem = result.select_one('.fachbereich, .subject, .field')
-            subject = subject_elem.get_text(strip=True) if subject_elem else None
-
-            # Extract program ID from URL if available
             source_id = self._extract_program_id(program_url)
 
-            # Build description from available data
+            # Build a descriptive summary
             description_parts = []
             if degree_type:
                 description_parts.append(f"Abschluss: {degree_type}")
-            if subject:
-                description_parts.append(f"Fachbereich: {subject}")
+            if study_type:
+                description_parts.append(f"Studientyp: {study_type}")
+            if study_form:
+                description_parts.append(f"Studienform: {study_form}")
             if university:
                 description_parts.append(f"Hochschule: {university}")
 
             raw_description = " | ".join(description_parts) if description_parts else None
 
-            # Collect all raw data
             raw_data = {
                 'program_name': raw_title,
                 'university': university,
                 'location': location,
                 'degree_type': degree_type,
-                'subject_area': subject,
+                'study_type': study_type,
+                'study_form': study_form,
                 'program_url': program_url,
             }
 
             return ScrapedItem(
                 source_name=self.get_source_name(),
-                source_url=program_url or f"{base_url}/program/{source_id}",
+                source_url=program_url or f"{base_url}/studiengang/{source_id}",
                 source_id=source_id,
                 raw_title=raw_title,
                 raw_description=raw_description,
                 raw_location=location,
-                raw_company=university,  # University as "company"
+                raw_company=university,
                 raw_data=raw_data,
             )
 

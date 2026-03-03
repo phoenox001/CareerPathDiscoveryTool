@@ -24,7 +24,8 @@ def get_engine() -> Engine:
         echo=False,
         pool_pre_ping=True,
         pool_size=10,
-        max_overflow=20
+        max_overflow=20,
+        connect_args={"sslmode": "require"}
     )
 
 

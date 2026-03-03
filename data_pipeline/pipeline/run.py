@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from data_pipeline.pipeline.utils.db import get_db_session
 from data_pipeline.pipeline.utils.logging_config import setup_logging
-from data_pipeline.pipeline.scrapers.processor import ScrapeProcessor
+from data_pipeline.pipeline.scrapers import ScrapeProcessor  # noqa: F401 (also triggers scraper registration)
 from data_pipeline.pipeline.categorization.processor import CategorizationProcessor
 from data_pipeline.pipeline.enrichment.processor import EnrichmentProcessor
 from data_pipeline.pipeline.export.processor import ExportProcessor

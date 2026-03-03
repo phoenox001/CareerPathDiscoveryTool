@@ -14,7 +14,7 @@ sources:
     base_url: https://www.hochschulkompass.de
     search_url: https://www.hochschulkompass.de/studium/studiengangsuche/erweiterte-studiengangsuche.html
     
-    scraper_class: HochschulkompassScraper
+    scraper_class: hochschulkompass
     
     # Rate limiting
     rate_limit_seconds: 2
@@ -42,7 +42,7 @@ sources:
     
     base_url: https://berufenet.arbeitsagentur.de
     
-    scraper_class: BerufenetScraper
+    scraper_class: berufenet
     
     rate_limit_seconds: 1
     timeout_seconds: 30
@@ -82,7 +82,7 @@ sources:
     
     base_url: https://de.indeed.com
     
-    scraper_class: IndeedScraper
+    scraper_class: indeed
     
     # More conservative rate limiting for commercial sites
     rate_limit_seconds: 5
@@ -143,7 +143,7 @@ sources:
     
     base_url: https://www.linkedin.com
     
-    scraper_class: LinkedinScraper
+    scraper_class: linkedin
     
     rate_limit_seconds: 5
     timeout_seconds: 30
@@ -169,11 +169,11 @@ sources:
     priority: 3
     type: events
     description: "Career fairs for students"
-    
+
     base_url: https://www.stuzubi.de
     events_url: https://www.stuzubi.de/messen/
-    
-    scraper_class: EventScraper
+
+    scraper_class: stuzubi
     
     rate_limit_seconds: 2
     timeout_seconds: 30
@@ -185,11 +185,11 @@ sources:
     priority: 3
     type: events
     description: "Career day events"
-    
+
     base_url: https://www.karrieretag.org
     events_url: https://www.karrieretag.org/karrieretage/
-    
-    scraper_class: EventScraper
+
+    scraper_class: karrieretag
     
     rate_limit_seconds: 2
     timeout_seconds: 30

@@ -49,7 +49,7 @@ class ScrapeProcessor:
         self.logger = get_logger(__name__)
 
         if config_path is None:
-            config_path = Path(__file__).parents[2] / "data_pipeline" / "config" / "sources.yaml"
+            config_path = Path(__file__).parents[2] / "config" / "sources.yaml"
 
         self.config_path = config_path
         self.sources_config = self._load_sources_config()

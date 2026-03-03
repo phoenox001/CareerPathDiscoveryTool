@@ -271,55 +271,50 @@ class IndeedScraper(BaseScraper):
             ScrapedItem if parsing successful, None otherwise
         """
         try:
-            # Extract job title
-            title_elem = (
-                card.select_one('h2.jobTitle, .jobtitle, h2 a, a.jcs-JobTitle') or
-                card.select_one('[class*="jobTitle"] a, [id*="jobTitle"]')
-            )
+            # Extract job title - confirmed selectors from live site inspection
+            title_elem = card.select_one('h2.jobTitle a, a.jcs-JobTitle')
+            if not title_elem:
+                # Fallback: look for the span with a title attribute inside h2
+                span = card.select_one('h2.jobTitle span[title]')
+                if span:
+                    title_elem = span
 
             if not title_elem:
                 return None
 
-            raw_title = title_elem.get_text(strip=True)
+            raw_title = title_elem.get('title') or title_elem.get_text(strip=True)
+            # Clean up title (strip m/w/d gender markers)
+            raw_title = re.sub(r'\s*\(m/w/d\)', '', raw_title, flags=re.IGNORECASE).strip()
+            raw_title = re.sub(r'^(new|neu)\s*', '', raw_title, flags=re.IGNORECASE).strip()
 
-            # Clean up title (Indeed often includes "new" badges, etc.)
-            raw_title = re.sub(r'^(new|neu)\s*', '', raw_title, flags=re.IGNORECASE)
+            if not raw_title:
+                return None
 
             # Extract job URL and ID
-            job_link = title_elem.get('href', '') if title_elem.name == 'a' else ''
-            if not job_link:
-                link_elem = card.select_one('a[href*="/rc/clk"], a[href*="/viewjob"]')
-                job_link = link_elem.get('href', '') if link_elem else ''
+            link_elem = card.select_one('a.jcs-JobTitle, h2.jobTitle a')
+            job_link = link_elem.get('href', '') if link_elem else ''
+            # Job ID is in data-jk attribute on the link
+            job_id = link_elem.get('data-jk') if link_elem else None
 
             if job_link and not job_link.startswith('http'):
                 job_link = base_url + job_link
+            if not job_id and job_link:
+                job_id = self._extract_job_id(job_link)
 
-            # Extract job ID from card or URL
-            job_id = card.get('data-jk') or self._extract_job_id(job_link)
-
-            # Extract company name
-            company_elem = (
-                card.select_one('.companyName, .company, [class*="companyName"]') or
-                card.select_one('span[class*="company"]')
-            )
+            # Extract company name - confirmed selector
+            company_elem = card.select_one('[data-testid="company-name"], .companyName')
             company = company_elem.get_text(strip=True) if company_elem else None
 
-            # Extract location
-            location_elem = (
-                card.select_one('.companyLocation, .location, [class*="companyLocation"]') or
-                card.select_one('div[class*="location"]')
-            )
+            # Extract location - confirmed selector
+            location_elem = card.select_one('[data-testid="text-location"], .companyLocation')
             location = location_elem.get_text(strip=True) if location_elem else None
 
             # Extract job snippet/description
-            snippet_elem = (
-                card.select_one('.job-snippet, .summary, [class*="snippet"]') or
-                card.select_one('div[class*="jobSnippet"], div.jobSnippet')
-            )
+            snippet_elem = card.select_one('[data-testid="job-snippet"], .job-snippet, .jobCardShelfContainer')
             snippet = snippet_elem.get_text(strip=True) if snippet_elem else None
 
             # Extract salary if available
-            salary_elem = card.select_one('.salary-snippet, .salaryText, [class*="salary"]')
+            salary_elem = card.select_one('[data-testid="salary-snippet"], .salary-snippet, .salaryText')
             salary = salary_elem.get_text(strip=True) if salary_elem else None
 
             # Build description

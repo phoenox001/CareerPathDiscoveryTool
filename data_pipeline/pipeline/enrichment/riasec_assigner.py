@@ -159,8 +159,7 @@ Return a JSON array with one object per category, in the same order:
     {{
         "title": "Original title",
         "R": 0.XX, "I": 0.XX, "A": 0.XX, "S": 0.XX, "E": 0.XX, "C": 0.XX,
-        "confidence": 0.XX,
-        "reasoning": "Brief explanation"
+        "confidence": 0.XX
     }},
     ...
 ]
@@ -407,6 +406,25 @@ Return a JSON array with one object per category, in the same order:
 
         return results
 
+    # Schema for structured batch RIASEC responses
+    BATCH_RIASEC_SCHEMA = {
+        "type": "ARRAY",
+        "items": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "R": {"type": "NUMBER"},
+                "I": {"type": "NUMBER"},
+                "A": {"type": "NUMBER"},
+                "S": {"type": "NUMBER"},
+                "E": {"type": "NUMBER"},
+                "C": {"type": "NUMBER"},
+                "confidence": {"type": "NUMBER"},
+            },
+            "required": ["title", "R", "I", "A", "S", "E", "C", "confidence"],
+        },
+    }
+
     def _assign_llm_batch(
         self,
         categories: List[CareerCategory]
@@ -440,14 +458,15 @@ Return a JSON array with one object per category, in the same order:
                 categories_json=categories_json
             )
 
-            response = self.llm.complete_json(
+            response = self.llm.complete_structured(
                 prompt=prompt,
-                max_tokens=2000,
+                response_schema=self.BATCH_RIASEC_SCHEMA,
+                max_tokens=4000,
                 temperature=0.3,
             )
 
             # Parse batch results
-            batch_data = self._parse_json_response(response)
+            batch_data = json.loads(response)
 
             if not isinstance(batch_data, list):
                 raise ValueError("Expected JSON array from batch assignment")
@@ -465,7 +484,6 @@ Return a JSON array with one object per category, in the same order:
                     C=float(result_data["C"]),
                     source="llm",
                     confidence=confidence,
-                    notes=result_data.get("reasoning"),
                 ))
 
             return results
@@ -500,21 +518,34 @@ Return a JSON array with one object per category, in the same order:
         Raises:
             ValueError: If JSON cannot be parsed
         """
+        import re
+
         try:
             return json.loads(response)
         except json.JSONDecodeError:
-            # Try to extract JSON from markdown code blocks
-            import re
-            json_match = re.search(r'```json\s*(\{.*?\}|\[.*?\])\s*```', response, re.DOTALL)
-            if json_match:
-                return json.loads(json_match.group(1))
+            pass
 
-            # Try to find any JSON object or array
-            json_match = re.search(r'(\{.*\}|\[.*\])', response, re.DOTALL)
-            if json_match:
-                return json.loads(json_match.group(1))
+        # Handle JSONL format (one JSON object per line)
+        lines = [line.strip() for line in response.strip().splitlines() if line.strip()]
+        if lines:
+            try:
+                objects = [json.loads(line) for line in lines]
+                if all(isinstance(obj, dict) for obj in objects):
+                    return objects
+            except json.JSONDecodeError:
+                pass
 
-            raise ValueError(f"Could not parse JSON from response: {response[:200]}")
+        # Try to extract JSON from markdown code blocks
+        json_match = re.search(r'```json\s*(\{.*?\}|\[.*?\])\s*```', response, re.DOTALL)
+        if json_match:
+            return json.loads(json_match.group(1))
+
+        # Try to find any JSON object or array
+        json_match = re.search(r'(\[.*\])', response, re.DOTALL)
+        if json_match:
+            return json.loads(json_match.group(1))
+
+        raise ValueError(f"Could not parse JSON from response: {response[:200]}")
 
     @staticmethod
     def _normalize_onet_score(score: float) -> float:

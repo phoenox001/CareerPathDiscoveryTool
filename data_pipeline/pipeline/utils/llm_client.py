@@ -2,9 +2,14 @@
 LLM client with retry logic and rate limiting.
 """
 
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
-import openai
+import google.auth
+from google.oauth2 import service_account
+from google import genai
+from google.genai import types
+from google.genai import errors as genai_errors
+import httpx
 from tenacity import (
     retry,
     stop_after_attempt,
@@ -20,33 +25,46 @@ logger = structlog.get_logger(__name__)
 
 class LLMClient:
     """
-    OpenAI LLM client with automatic retries and error handling.
+    Google Gemini LLM client (via google-genai + Vertex AI backend) with automatic retries.
     """
 
-    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
+    def __init__(self, model: Optional[str] = None):
         """
-        Initialize the LLM client.
+        Initialize the LLM client using a service account for Vertex AI.
 
         Args:
-            api_key: OpenAI API key (defaults to settings)
-            model: Model name (defaults to settings)
+            model: Gemini model name (defaults to settings)
         """
         settings = get_settings()
-        self.api_key = api_key or settings.openai_api_key
-        self.model = model or settings.openai_model
+        self.model_name = model or settings.vertex_model
 
-        if not self.api_key:
-            raise ValueError("OpenAI API key not configured")
+        if settings.google_application_credentials:
+            credentials = service_account.Credentials.from_service_account_file(
+                settings.google_application_credentials,
+                scopes=["https://www.googleapis.com/auth/cloud-platform"]
+            )
+        else:
+            credentials, _ = google.auth.default(
+                scopes=["https://www.googleapis.com/auth/cloud-platform"]
+            )
 
-        self.client = openai.OpenAI(api_key=self.api_key)
+        self.client = genai.Client(
+            vertexai=True,
+            project=settings.vertex_project,
+            location=settings.vertex_location,
+            credentials=credentials,
+            http_options=types.HttpOptions(
+                timeout=120_000,  # 2 minute timeout per request
+            ),
+        )
 
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        wait=wait_exponential(multiplier=1, min=2, max=30),
         retry=retry_if_exception_type((
-            openai.RateLimitError,
-            openai.APITimeoutError,
-            openai.APIConnectionError
+            genai_errors.APIError,
+            TimeoutError,
+            httpx.TimeoutException,
         )),
         reraise=True
     )
@@ -58,55 +76,54 @@ class LLMClient:
         system_message: Optional[str] = None
     ) -> str:
         """
-        Generate a completion using the OpenAI API with automatic retries.
+        Generate a completion using Gemini via Vertex AI with automatic retries.
 
         Args:
             prompt: User prompt/message
             max_tokens: Maximum tokens to generate
-            temperature: Sampling temperature (0.0 to 2.0)
-            system_message: Optional system message to set context
+            temperature: Sampling temperature (0.0 to 1.0)
+            system_message: Optional system instruction to set context
 
         Returns:
             str: Generated completion text
 
         Raises:
-            openai.OpenAIError: If API request fails after retries
+            google.api_core.exceptions.GoogleAPIError: If API request fails after retries
         """
-        messages: list[dict[str, Any]] = []
-        if system_message:
-            messages.append({"role": "system", "content": system_message})
-        messages.append({"role": "user", "content": prompt})
+        config = types.GenerateContentConfig(
+            max_output_tokens=max_tokens,
+            temperature=temperature,
+            system_instruction=system_message
+        )
 
         try:
             logger.info(
                 "llm_request",
-                model=self.model,
+                model=self.model_name,
                 max_tokens=max_tokens,
                 temperature=temperature
             )
 
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,  # type: ignore[arg-type]
-                max_tokens=max_tokens,
-                temperature=temperature
+            response = self.client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=config
             )
 
-            completion = response.choices[0].message.content or ""
+            completion = response.text
 
             logger.info(
                 "llm_response",
-                tokens_used=response.usage.total_tokens if response.usage else 0,
                 completion_length=len(completion)
             )
 
             return completion
 
-        except openai.RateLimitError as e:
-            logger.warning("llm_rate_limit", error=str(e))
-            raise
-        except openai.APIError as e:
-            logger.error("llm_api_error", error=str(e))
+        except genai_errors.APIError as e:
+            if e.code == 429:
+                logger.warning("llm_rate_limit", error=str(e))
+            else:
+                logger.error("llm_api_error", error=str(e))
             raise
         except Exception as e:
             logger.error("llm_unexpected_error", error=str(e))
@@ -120,7 +137,10 @@ class LLMClient:
         system_message: Optional[str] = None
     ) -> str:
         """
-        Generate a JSON completion using the OpenAI API.
+        Generate a JSON completion using Gemini via Vertex AI.
+
+        Uses response_mime_type="application/json" to force the model
+        to return valid JSON without markdown fences.
 
         Args:
             prompt: User prompt/message
@@ -135,9 +155,118 @@ class LLMClient:
         if system_message:
             json_system = f"{system_message}\n\n{json_system}"
 
-        return self.complete(
-            prompt=prompt,
-            max_tokens=max_tokens,
+        config = types.GenerateContentConfig(
+            max_output_tokens=max_tokens,
             temperature=temperature,
-            system_message=json_system
+            system_instruction=json_system,
+            response_mime_type="application/json",
         )
+
+        try:
+            logger.info(
+                "llm_request",
+                model=self.model_name,
+                max_tokens=max_tokens,
+                temperature=temperature
+            )
+
+            response = self.client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=config
+            )
+
+            completion = response.text
+
+            logger.info(
+                "llm_response",
+                completion_length=len(completion)
+            )
+
+            return completion
+
+        except genai_errors.APIError as e:
+            if e.code == 429:
+                logger.warning("llm_rate_limit", error=str(e))
+            else:
+                logger.error("llm_api_error", error=str(e))
+            raise
+        except Exception as e:
+            logger.error("llm_unexpected_error", error=str(e))
+            raise
+
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=30),
+        retry=retry_if_exception_type((
+            genai_errors.APIError,
+            TimeoutError,
+            httpx.TimeoutException,
+        )),
+        reraise=True
+    )
+    def complete_structured(
+        self,
+        prompt: str,
+        response_schema: Dict[str, Any],
+        max_tokens: int = 1000,
+        temperature: float = 0.7,
+        system_message: Optional[str] = None
+    ) -> str:
+        """
+        Generate a structured JSON completion with an enforced schema.
+
+        Uses Gemini's response_schema parameter to guarantee the output
+        conforms to the given JSON schema.
+
+        Args:
+            prompt: User prompt/message
+            response_schema: JSON schema dict that the output must conform to
+            max_tokens: Maximum tokens to generate
+            temperature: Sampling temperature
+            system_message: Optional system message
+
+        Returns:
+            str: Generated JSON string conforming to schema
+        """
+        config = types.GenerateContentConfig(
+            max_output_tokens=max_tokens,
+            temperature=temperature,
+            system_instruction=system_message,
+            response_mime_type="application/json",
+            response_schema=response_schema,
+        )
+
+        try:
+            logger.info(
+                "llm_request",
+                model=self.model_name,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                structured=True
+            )
+
+            response = self.client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=config
+            )
+
+            completion = response.text
+
+            logger.info(
+                "llm_response",
+                completion_length=len(completion)
+            )
+
+            return completion
+
+        except genai_errors.APIError as e:
+            if e.code == 429:
+                logger.warning("llm_rate_limit", error=str(e))
+            else:
+                logger.error("llm_api_error", error=str(e))
+            raise
+        except Exception as e:
+            logger.error("llm_unexpected_error", error=str(e))
+            raise

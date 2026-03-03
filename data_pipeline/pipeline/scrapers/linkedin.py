@@ -224,26 +224,20 @@ class LinkedinScraper(BaseScraper):
 
         params = {
             'keywords': query,
-            'location': 'Germany',
-            'locationId': 'DE',  # Germany location code
+            'location': 'Deutschland',
             'start': start,
             'sortBy': 'DD',  # Date descending (most recent)
-            'f_E': '2,3',  # Entry level and Associate
         }
 
         try:
             response = self._fetch(search_url, params=params)
             soup = BeautifulSoup(response.text, 'html.parser')
 
-            # Find job cards
-            # NOTE: LinkedIn frequently changes their HTML structure
-            # These selectors may need updates
-            job_cards = soup.select(
-                '.job-search-card, .jobs-search__results-list li, div[data-job-id]'
-            )
+            # Find job cards - confirmed selectors from live site inspection
+            job_cards = soup.select('.job-search-card, div[data-entity-urn]')
 
             if not job_cards:
-                # Try alternative selectors
+                # Fallback for structural changes
                 job_cards = soup.select('li.result-card, div.base-card')
 
             for card in job_cards:
@@ -283,52 +277,48 @@ class LinkedinScraper(BaseScraper):
             ScrapedItem if parsing successful, None otherwise
         """
         try:
-            # Extract job title
-            title_elem = (
-                card.select_one('.base-search-card__title, h3, .job-search-card__title') or
-                card.select_one('a.base-card__full-link')
-            )
+            # Extract job title - confirmed from live site
+            title_elem = card.select_one('h3.base-search-card__title')
+            if not title_elem:
+                # Fallback: get title from the full-link span
+                link_span = card.select_one('a.base-card__full-link span.sr-only')
+                title_elem = link_span
 
             if not title_elem:
                 return None
 
             raw_title = title_elem.get_text(strip=True)
+            raw_title = re.sub(r'\s*\(m/w/d\)', '', raw_title, flags=re.IGNORECASE).strip()
 
-            # Extract job URL and ID
-            job_link = ''
-            if title_elem.name == 'a':
-                job_link = title_elem.get('href', '')
-            else:
-                link_elem = card.select_one('a.base-card__full-link, a[href*="/jobs/view/"]')
-                job_link = link_elem.get('href', '') if link_elem else ''
+            if not raw_title:
+                return None
+
+            # Extract job URL - confirmed from live site
+            link_elem = card.select_one('a.base-card__full-link, a[href*="/jobs/view/"]')
+            job_link = link_elem.get('href', '').split('?')[0] if link_elem else ''
 
             if job_link and not job_link.startswith('http'):
                 job_link = base_url + job_link
 
-            # Extract job ID
-            job_id = card.get('data-job-id') or self._extract_job_id(job_link)
+            # Extract job ID from data-entity-urn (e.g., "urn:li:jobPosting:4378270233")
+            entity_urn = card.get('data-entity-urn', '')
+            job_id = entity_urn.split(':')[-1] if entity_urn else self._extract_job_id(job_link)
 
-            # Extract company name
-            company_elem = (
-                card.select_one('.base-search-card__subtitle, h4, .job-search-card__company-name') or
-                card.select_one('a.hidden-nested-link')
-            )
+            # Extract company name - confirmed from live site
+            company_elem = card.select_one('h4.base-search-card__subtitle')
             company = company_elem.get_text(strip=True) if company_elem else None
 
-            # Extract location
-            location_elem = (
-                card.select_one('.job-search-card__location, .base-search-card__metadata') or
-                card.select_one('span.job-search-card__location')
-            )
+            # Extract location - confirmed from live site
+            location_elem = card.select_one('.job-search-card__location, span.job-search-card__location')
             location = location_elem.get_text(strip=True) if location_elem else None
 
-            # Extract listing date
-            date_elem = card.select_one('time, .job-search-card__listdate')
-            listing_date = date_elem.get_text(strip=True) if date_elem else None
+            # Extract listing date - confirmed from live site
+            date_elem = card.select_one('time')
+            listing_date = date_elem.get('datetime') if date_elem else None
+            if not listing_date and date_elem:
+                listing_date = date_elem.get_text(strip=True)
 
-            # Extract employment type if available
-            employment_elem = card.select_one('.job-result-card__job-employment-type')
-            employment_type = employment_elem.get_text(strip=True) if employment_elem else None
+            employment_type = None  # Not in public listing cards
 
             # Build description
             description_parts = []

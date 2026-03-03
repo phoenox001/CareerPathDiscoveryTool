@@ -21,14 +21,22 @@ class Settings(BaseSettings):
         description="PostgreSQL connection URL"
     )
 
-    # OpenAI API
-    openai_api_key: str = Field(
-        default="",
-        description="OpenAI API key for LLM operations"
+    # Vertex AI
+    vertex_project: str = Field(
+        ...,
+        description="GCP project ID for Vertex AI"
     )
-    openai_model: str = Field(
-        default="gpt-4o-mini",
-        description="OpenAI model to use"
+    vertex_location: str = Field(
+        default="us-central1",
+        description="GCP region for Vertex AI"
+    )
+    vertex_model: str = Field(
+        default="gemini-2.5-pro",
+        description="Vertex AI Gemini model name"
+    )
+    google_application_credentials: Optional[str] = Field(
+        default=None,
+        description="Path to service account JSON key file"
     )
 
     # Scraping Configuration
@@ -68,7 +76,7 @@ class Settings(BaseSettings):
     )
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=("data_pipeline/.env", ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore"

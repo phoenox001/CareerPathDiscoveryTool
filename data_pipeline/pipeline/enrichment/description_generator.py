@@ -3,6 +3,7 @@ Generate German descriptions for career categories using LLM.
 """
 
 from typing import List, Dict, Any
+import json
 
 import structlog
 
@@ -151,6 +152,19 @@ Antworte mit einem JSON-Array mit diesem Format:
 
         return descriptions
 
+    # Schema for structured batch description responses
+    BATCH_DESCRIPTION_SCHEMA = {
+        "type": "ARRAY",
+        "items": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "description": {"type": "STRING"},
+            },
+            "required": ["title", "description"],
+        },
+    }
+
     def _generate_batch_internal(
         self,
         categories: List[Dict[str, Any]]
@@ -177,29 +191,14 @@ Antworte mit einem JSON-Array mit diesem Format:
                 categories_list=categories_list
             )
 
-            response = self.llm.complete_json(
+            response = self.llm.complete_structured(
                 prompt=prompt,
-                max_tokens=2000,
+                response_schema=self.BATCH_DESCRIPTION_SCHEMA,
+                max_tokens=4000,
                 temperature=0.7,
             )
 
-            # Parse JSON response
-            import json
-            import re
-
-            try:
-                results = json.loads(response)
-            except json.JSONDecodeError:
-                # Try to extract JSON from markdown
-                json_match = re.search(r'```json\s*(\[.*?\])\s*```', response, re.DOTALL)
-                if json_match:
-                    results = json.loads(json_match.group(1))
-                else:
-                    json_match = re.search(r'(\[.*\])', response, re.DOTALL)
-                    if json_match:
-                        results = json.loads(json_match.group(1))
-                    else:
-                        raise ValueError("Could not parse JSON from response")
+            results = json.loads(response)
 
             if not isinstance(results, list) or len(results) != len(categories):
                 raise ValueError(

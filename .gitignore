@@ -21,6 +21,10 @@ ENV/
 .env.local
 .env.*.local
 
+# Service account credentials
+**/service_account.json
+*.json.key
+
 # IDE and editor files
 .vscode/
 .idea/

@@ -92,12 +92,12 @@ class EnrichmentProcessor:
                 count=len(categories)
             )
 
-            # Step 2: Assign RIASEC scores
+            # Step 2: Assign RIASEC scores (commits after each batch internally)
             logger.info("Processing RIASEC assignments")
             riasec_stats = self._process_riasec(categories, dry_run)
             stats.update(riasec_stats)
 
-            # Step 3: Generate descriptions (unless skipped)
+            # Step 3: Generate descriptions (commits after each batch internally)
             if not skip_descriptions:
                 logger.info("Generating descriptions")
                 desc_stats = self._process_descriptions(categories, dry_run)
@@ -110,9 +110,8 @@ class EnrichmentProcessor:
             resource_stats = self._process_resources(categories, dry_run)
             stats.update(resource_stats)
 
-            # Step 5: Commit changes
+            # Final commit for resources
             if not dry_run:
-                logger.info("Committing changes to database")
                 self.session.commit()
                 logger.info("Enrichment phase complete", **stats)
             else:
@@ -171,7 +170,8 @@ class EnrichmentProcessor:
         dry_run: bool = False
     ) -> Dict[str, int]:
         """
-        Assign RIASEC scores to all categories.
+        Assign RIASEC scores to all categories, committing after each batch
+        to keep the database connection alive.
 
         Args:
             categories: List of categories to process
@@ -187,50 +187,55 @@ class EnrichmentProcessor:
             "riasec_errors": 0,
         }
 
-        try:
-            # Use batch assignment for efficiency
-            results = self.riasec_assigner.assign_batch(categories, batch_size=10)
+        batch_size = 5
 
-            # Apply results to categories
-            for category, result in zip(categories, results):
-                try:
-                    category.riasec_r = result.R
-                    category.riasec_i = result.I
-                    category.riasec_a = result.A
-                    category.riasec_s = result.S
-                    category.riasec_e = result.E
-                    category.riasec_c = result.C
-                    category.riasec_source = result.source
-                    category.riasec_confidence = result.confidence
+        for i in range(0, len(categories), batch_size):
+            batch = categories[i:i + batch_size]
+            try:
+                results = self.riasec_assigner.assign_batch(batch, batch_size=batch_size)
 
-                    stats["riasec_assigned"] += 1
+                for category, result in zip(batch, results):
+                    try:
+                        category.riasec_r = result.R
+                        category.riasec_i = result.I
+                        category.riasec_a = result.A
+                        category.riasec_s = result.S
+                        category.riasec_e = result.E
+                        category.riasec_c = result.C
+                        category.riasec_source = result.source
+                        category.riasec_confidence = result.confidence
 
-                    if result.source == "onet":
-                        stats["riasec_onet"] += 1
-                    elif result.source == "llm":
-                        stats["riasec_llm"] += 1
+                        stats["riasec_assigned"] += 1
 
-                    logger.debug(
-                        "RIASEC assigned",
-                        category_id=str(category.id),
-                        title=category.title_de,
-                        source=result.source,
-                        confidence=result.confidence,
-                        top_codes=category.riasec_top_codes
+                        if result.source == "onet":
+                            stats["riasec_onet"] += 1
+                        elif result.source == "llm":
+                            stats["riasec_llm"] += 1
+
+                    except Exception as e:
+                        logger.error(
+                            "Failed to apply RIASEC result",
+                            category_id=str(category.id),
+                            error=str(e)
+                        )
+                        stats["riasec_errors"] += 1
+
+                # Commit after each batch to keep connection alive
+                if not dry_run:
+                    self.session.commit()
+                    logger.info(
+                        "RIASEC batch committed",
+                        batch=i // batch_size + 1,
+                        total_assigned=stats["riasec_assigned"]
                     )
 
-                except Exception as e:
-                    logger.error(
-                        "Failed to apply RIASEC result",
-                        category_id=str(category.id),
-                        error=str(e)
-                    )
-                    stats["riasec_errors"] += 1
-
-        except Exception as e:
-            logger.error("RIASEC batch processing failed", error=str(e))
-            stats["riasec_errors"] += len(categories)
-            raise
+            except Exception as e:
+                logger.error(
+                    "RIASEC batch processing failed",
+                    batch=i // batch_size + 1,
+                    error=str(e)
+                )
+                stats["riasec_errors"] += len(batch)
 
         return stats
 
@@ -269,55 +274,62 @@ class EnrichmentProcessor:
             count=len(categories_needing_desc)
         )
 
-        try:
-            # Prepare category data for description generation
-            category_dicts = []
-            for cat in categories_needing_desc:
-                # Find O*NET title if available
-                onet_title = None
-                if cat.onet_code:
-                    onet_occ = self.riasec_assigner.onet_data.get(cat.onet_code)
-                    if onet_occ:
-                        onet_title = onet_occ["title"]
+        batch_size = 5
+        for i in range(0, len(categories_needing_desc), batch_size):
+            batch_cats = categories_needing_desc[i:i + batch_size]
+            try:
+                # Prepare category data for this batch
+                category_dicts = []
+                for cat in batch_cats:
+                    onet_title = None
+                    if cat.onet_code:
+                        onet_occ = self.riasec_assigner.onet_data.get(cat.onet_code)
+                        if onet_occ:
+                            onet_title = onet_occ["title"]
 
-                category_dicts.append({
-                    "title_de": cat.title_de,
-                    "category_type": cat.category_type,
-                    "industry_tags": cat.industry_tags or [],
-                    "onet_title": onet_title,
-                })
+                    category_dicts.append({
+                        "title_de": cat.title_de,
+                        "category_type": cat.category_type,
+                        "industry_tags": cat.industry_tags or [],
+                        "onet_title": onet_title,
+                    })
 
-            # Generate descriptions in batches
-            descriptions = self.description_generator.generate_batch(
-                category_dicts,
-                batch_size=5
-            )
+                # Generate descriptions for this batch
+                descriptions = self.description_generator.generate_batch(
+                    category_dicts,
+                    batch_size=batch_size
+                )
 
-            # Apply descriptions to categories
-            for category, description in zip(categories_needing_desc, descriptions):
-                try:
-                    category.description_de = description
-                    category.description_source = "llm"
-                    stats["descriptions_generated"] += 1
+                # Apply descriptions to categories
+                for category, description in zip(batch_cats, descriptions):
+                    try:
+                        category.description_de = description
+                        category.description_source = "llm"
+                        stats["descriptions_generated"] += 1
+                    except Exception as e:
+                        logger.error(
+                            "Failed to apply description",
+                            category_id=str(category.id),
+                            error=str(e)
+                        )
+                        stats["description_errors"] += 1
 
-                    logger.debug(
-                        "Description generated",
-                        category_id=str(category.id),
-                        title=category.title_de,
-                        length=len(description)
+                # Commit after each batch to keep connection alive
+                if not dry_run:
+                    self.session.commit()
+                    logger.info(
+                        "Description batch committed",
+                        batch=i // batch_size + 1,
+                        total_generated=stats["descriptions_generated"]
                     )
 
-                except Exception as e:
-                    logger.error(
-                        "Failed to apply description",
-                        category_id=str(category.id),
-                        error=str(e)
-                    )
-                    stats["description_errors"] += 1
-
-        except Exception as e:
-            logger.error("Description batch generation failed", error=str(e))
-            stats["description_errors"] += len(categories_needing_desc)
+            except Exception as e:
+                logger.error(
+                    "Description batch generation failed",
+                    batch=i // batch_size + 1,
+                    error=str(e)
+                )
+                stats["description_errors"] += len(batch_cats)
 
         return stats
 
